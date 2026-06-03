@@ -1,4 +1,4 @@
-from bhashaverse_FT.fairseq_tokenizer import FairseqTokenizer
+from fairseq_tokenizer import FairseqTokenizer
 from datasets import Dataset as HFDataset
 from torch.utils.data import Dataset
 
@@ -16,8 +16,9 @@ LANGUAGE_MAPPING = {
     "tel": "tel_Telu", "urd_arab": "urd_Arab", "urd": "urd_Arab",
     "eng": "eng_Latn",
 }
-_FLORES_CODES = set()
+
 _FLORES_CODES = set(LANGUAGE_MAPPING.values())
+
 
 def _resolve_lang(code: str, idx: int, field: str) -> str:
     """
@@ -25,49 +26,53 @@ def _resolve_lang(code: str, idx: int, field: str) -> str:
     Returns the FLORES code.
     """
     if code in LANGUAGE_MAPPING:
-        return LANGUAGE_MAPPING[code]          # short code  e.g. "eng" → "eng_Latn"
+        return LANGUAGE_MAPPING[code]       # e.g. "eng" → "eng_Latn"
     if code in _FLORES_CODES:
-        return code                            # already a FLORES code e.g. "pan_Guru"
+        return code                         # already a FLORES code
     raise ValueError(
         f"Unknown {field} '{code}' at index {idx}. "
         f"Use a short code (e.g. 'eng', 'tel') or a FLORES code (e.g. 'eng_Latn')."
     )
+
 
 class MultilingualDataset(Dataset):
     """
     Wraps a HuggingFace dataset loaded from JSON.
 
     Expected fields per record:
-        src      : source text
-        tgt      : target text
-        src_lang : short language code  e.g. "eng", "hin"
-        tgt_lang : short language code  e.g. "tel", "tam"
+        source      : source text
+        target      : target text
+        source_lang : short language code  e.g. "eng", "hin"
+        target_lang : short language code  e.g. "tel", "tam"
 
     The language tag is built per-example so a single dataset can contain
     multiple language pairs — full multilingual training.
     """
 
-    def __init__(self, hf_dataset: HFDataset,
-                 tokenizer: FairseqTokenizer,
-                 max_len: int = 512):
-        self.data     = hf_dataset
-        self.tok      = tokenizer
-        self.max_len  = max_len
+    def __init__(
+        self,
+        hf_dataset : HFDataset,
+        tokenizer  : FairseqTokenizer,
+        max_len    : int = 512,
+    ):
+        self.data    = hf_dataset
+        self.tok     = tokenizer
+        self.max_len = max_len
 
-        # Validate required fields
-        required = {"src", "tgt", "src_lang", "tgt_lang"}
+        # ── Validate required fields ──────────────────────────────────────
+        required = {"source", "target", "source_lang", "target_lang"}
         missing  = required - set(hf_dataset.column_names)
         if missing:
             raise ValueError(
                 f"Dataset missing required fields: {missing}\n"
                 f"Found: {hf_dataset.column_names}\n"
-                f"Each record must have: src, tgt, src_lang, tgt_lang"
+                f"Each record must have: source, target, source_lang, target_lang"
             )
 
-        # Show language pair distribution
+        # ── Show language pair distribution ───────────────────────────────
         from collections import Counter
         pairs = Counter(
-            f"{r['src_lang']}→{r['tgt_lang']}" for r in hf_dataset
+            f"{r['source_lang']}→{r['target_lang']}" for r in hf_dataset
         )
         print(f"    {len(hf_dataset):,} examples  |  "
               f"language pairs: {dict(pairs)}")
@@ -76,18 +81,20 @@ class MultilingualDataset(Dataset):
         return len(self.data)
 
     def __getitem__(self, idx):
-        row        = self.data[idx]
-        src_lang   = row["src_lang"]
-        tgt_lang   = row["tgt_lang"]
+        row = self.data[idx]
 
-        src_flores = _resolve_lang(src_lang, idx, "src_lang")
-        tgt_flores = _resolve_lang(tgt_lang, idx, "tgt_lang")
+        src_flores = _resolve_lang(row["source_lang"], idx, "source_lang")
+        tgt_flores = _resolve_lang(row["target_lang"], idx, "target_lang")
 
-
+        # FIX 1: was row["src"] — field is named "source"
+        # FIX 2: pass self.max_len directly; encode_src/encode_tgt already
+        #        handle the EOS slot internally via ids[:max_len] + [EOS]
         src_ids = self.tok.encode_src(
-            row["src"], src_flores, tgt_flores, self.max_len - 1
+            row["source"], src_flores, tgt_flores, self.max_len
         )
-        tgt_ids = self.tok.encode_tgt(row["tgt"], self.max_len - 1)
+        tgt_ids = self.tok.encode_tgt(
+            row["target"], self.max_len
+        )
 
         return {
             "input_ids":      src_ids,
